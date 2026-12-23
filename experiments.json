@@ -1,0 +1,23 @@
+{
+  "baseline": {
+    "num_envs": 4096,
+    "max_iterations": 1001,
+    "reward_scales": {
+      "gripper_box": 4.0,
+      "box_target": 8.0,
+      "no_floor_collision": 0.25,
+      "robot_target_qpos": 0.3
+    }
+  },
+  "variants": {
+    "max_iters_500": {"max_iterations": 500},
+    "box_target_strong": {"box_target": 40.0},
+    "qpos_strong": {"robot_target_qpos": 30.0},
+    "gripper_box_half": {"gripper_box": 2.0}
+  },
+  "train_seed": 1,
+  "save_interval": 50,
+  "eval_seed": 42,
+  "eval_episodes": 10,
+  "success_distance_m": 0.05
+}

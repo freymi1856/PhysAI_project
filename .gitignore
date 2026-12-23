@@ -1,0 +1,7 @@
+__pycache__/
+.ipynb_checkpoints/
+.venv/
+logs/
+*.pt
+events.out.tfevents.*
+physicalai-results.zip

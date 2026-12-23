@@ -1,0 +1,5 @@
+-r requirements.txt
+torch==2.8.0
+torchvision==0.23.0
+jax[cuda12]==0.6.2
+nvidia-cuda-nvcc-cu12==12.8.93

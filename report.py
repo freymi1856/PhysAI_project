@@ -21,9 +21,23 @@ def write_json(path, data):
     pending.replace(path)
 
 
+def training_events(run_dir):
+    return EventAccumulator(str(run_dir), size_guidance={"scalars": 0}).Reload()
+
+
 def read_reward_curve(run_dir):
-    events = EventAccumulator(str(run_dir), size_guidance={"scalars": 0}).Reload()
-    return sorted(events.Scalars("Train/mean_reward"), key=lambda event: event.step)
+    return sorted(training_events(run_dir).Scalars("Train/mean_reward"), key=lambda event: event.step)
+
+
+def elapsed_through(events, last_iteration):
+    scalar_tags = events.Tags()["scalars"]
+    return sum(
+        event.value
+        for tag in ("Perf/collection_time", "Perf/learning_time")
+        if tag in scalar_tags
+        for event in events.Scalars(tag)
+        if event.step <= last_iteration
+    )
 
 
 def reward_curve(run_dir, num_envs, steps_per_env):
@@ -175,6 +189,8 @@ def export_results(root, experiments, attempts, *, smoke=False):
             f"Пройдено {result['environment_steps']:,} шагов среды, "
             f"среднее конечное расстояние до цели {distance}."
         )
+        if result.get("resumed_from_iteration") is not None:
+            detail += f" Обучение возобновлено после итерации {result['resumed_from_iteration']}."
         details.append(f"{detail} Видео · {video_links}" if video_links else detail)
 
     title = "Технический прогон PandaPickCube" if smoke else "PandaPickCube · результаты практики № 2"

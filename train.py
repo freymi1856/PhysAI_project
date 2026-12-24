@@ -9,6 +9,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from importlib.metadata import version
 from pathlib import Path
+from pickle import UnpicklingError
 from tempfile import TemporaryDirectory
 from time import perf_counter
 from uuid import uuid4
@@ -27,13 +28,29 @@ from mujoco_playground._src import mjx_env
 from mujoco_playground.config import manipulation_params
 from rsl_rl.runners import OnPolicyRunner
 from tensordict import TensorDict
+from torch.utils.tensorboard import SummaryWriter
 
-from report import export_results, reward_curve, write_json
+from report import elapsed_through, export_results, reward_curve, training_events, write_json
 
 ENV_NAME = "PandaPickCube"
 PLAN_PATH = Path(__file__).with_name("experiments.json")
+TRAINING_PROTOCOL = 1
+# These releases used the same PandaPickCube and PPO settings before they recorded a protocol.
+LEGACY_REVISIONS = {
+    "b5d0b1093c33e3aca518575160924c47753fd16f",
+    "75bf08dbf1e785eb9862d890b26aaa8080f755de",
+}
 
 jax.config.update("jax_default_matmul_precision", "highest")
+
+
+class TrainingRunner(OnPolicyRunner):
+    def save(self, path, infos=None):
+        destination = Path(path)
+        pending = destination.with_suffix(".pt.tmp")
+        super().save(str(pending), infos)
+        self.logger.writer.flush()
+        pending.replace(destination)
 
 
 def load_experiments(plan, smoke=False):
@@ -126,7 +143,39 @@ def build_runner(environment, env_config, runner_config, spec, device, log_dir=N
     )
     wrapper.device = device
     wrapper.cfg = env_config.to_dict()
-    return OnPolicyRunner(wrapper, deepcopy(runner_config), log_dir, device=device)
+    runner_class = TrainingRunner if log_dir is not None else OnPolicyRunner
+    return runner_class(wrapper, deepcopy(runner_config), log_dir, device=device)
+
+
+def saved_checkpoints(run_dir):
+    candidates = []
+    for path in run_dir.glob("model_*.pt"):
+        suffix = path.stem.removeprefix("model_")
+        if suffix.isdecimal():
+            candidates.append((int(suffix), path))
+    return sorted(candidates, reverse=True)
+
+
+def restore_checkpoint(runner, run_dir, final_iteration):
+    events = training_events(run_dir)
+    has_final_reward = (
+        "Train/mean_reward" in events.Tags()["scalars"]
+        and any(event.step == final_iteration for event in events.Scalars("Train/mean_reward"))
+    )
+    for iteration, checkpoint in saved_checkpoints(run_dir):
+        if iteration > final_iteration or (iteration == final_iteration and not has_final_reward):
+            continue
+        try:
+            runner.load(str(checkpoint), map_location="cpu")
+            if runner.current_learning_iteration != iteration:
+                raise ValueError("номер итерации не совпадает с именем файла")
+        except (OSError, EOFError, RuntimeError, ValueError, KeyError, UnpicklingError) as exc:
+            print(f"Не удалось загрузить {checkpoint.name}: {exc}", flush=True)
+            continue
+        runner.alg.learning_rate = runner.alg.optimizer.param_groups[0]["lr"]
+        print(f"Загружен {checkpoint.name} из {run_dir}", flush=True)
+        return iteration, elapsed_through(events, iteration)
+    raise RuntimeError(f"В {run_dir} нет читаемого чекпоинта для продолжения")
 
 
 def train(run_dir, spec, device, hardware, revision):
@@ -134,36 +183,55 @@ def train(run_dir, spec, device, hardware, revision):
     torch.manual_seed(spec["train_seed"])
     environment, env_config = build_environment(spec["reward_scales"])
     runner_config = build_runner_cfg(environment.observation_size, spec)
-    write_json(run_dir / "config.json", {
-        "spec": spec,
-        "environment": ENV_NAME,
-        "environment_config": env_config.to_dict(),
-        "runner_config": runner_config,
-        "device": hardware,
-        "revision": revision,
-        "packages": {name: version(name) for name in (
-            "playground", "rsl-rl-lib", "jax", "torch", "mujoco", "mujoco-mjx",
-        )},
-    })
+    config_path = run_dir / "config.json"
+    if not config_path.is_file():
+        write_json(config_path, {
+            "spec": spec,
+            "environment": ENV_NAME,
+            "environment_config": env_config.to_dict(),
+            "runner_config": runner_config,
+            "device": hardware,
+            "revision": revision,
+            "training_protocol": TRAINING_PROTOCOL,
+            "packages": {name: version(name) for name in (
+                "playground", "rsl-rl-lib", "jax", "torch", "mujoco", "mujoco-mjx",
+            )},
+        })
+
     runner = build_runner(environment, env_config, runner_config, spec, device, str(run_dir))
+    previous_iteration = None
+    previous_elapsed = 0.0
+    final_iteration = spec["max_iterations"] - 1
+    if saved_checkpoints(run_dir):
+        previous_iteration, previous_elapsed = restore_checkpoint(runner, run_dir, final_iteration)
+        runner.current_learning_iteration = previous_iteration + 1
+        runner.logger.tot_timesteps = runner.current_learning_iteration * spec["num_envs"] * runner_config["num_steps_per_env"]
+
+    remaining = spec["max_iterations"] - runner.current_learning_iteration
     try:
-        runner.learn(num_learning_iterations=spec["max_iterations"], init_at_random_ep_len=False)
+        if remaining:
+            if previous_iteration is not None:
+                # TensorBoard drops logs from the discarded steps past the recovered model.
+                SummaryWriter(log_dir=str(run_dir), purge_step=runner.current_learning_iteration).close()
+                print(f"Продолжение с итерации {runner.current_learning_iteration}. Осталось {remaining} итераций.", flush=True)
+            runner.learn(num_learning_iterations=remaining, init_at_random_ep_len=False)
     finally:
         if getattr(runner.logger, "writer", None) is not None:
             runner.logger.writer.close()
 
-    elapsed = perf_counter() - started
-    checkpoint = run_dir / f"model_{spec['max_iterations'] - 1}.pt"
+    elapsed = previous_elapsed + (perf_counter() - started if remaining else 0.0)
+    checkpoint = run_dir / f"model_{final_iteration}.pt"
     if not checkpoint.is_file():
         raise FileNotFoundError(checkpoint)
     final_step, final_reward = reward_curve(run_dir, spec["num_envs"], runner_config["num_steps_per_env"])
-    if final_step != spec["max_iterations"] - 1:
+    if final_step != final_iteration:
         raise ValueError(f"{run_dir}: в TensorBoard нет награды на последней итерации")
     write_json(run_dir / "training.json", {
         "checkpoint": checkpoint.name,
         "elapsed_seconds": elapsed,
         "final_iteration": final_step,
         "final_mean_reward": final_reward,
+        "resumed_from_iteration": previous_iteration,
         "environment_steps": spec["num_envs"] * runner_config["num_steps_per_env"] * spec["max_iterations"],
     })
 
@@ -262,13 +330,21 @@ def evaluate(run_dir, spec, device, *, videos):
                 print(f"Видео seed={seed} не сохранено: {exc}. Численные результаты сохранены.")
 
 
-def previous_attempt(root, name, spec, hardware, revision):
-    for marker in ("result.json", "training.json"):
-        for run in sorted((root / name).glob(f"*/{marker}"), reverse=True):
-            config = json.loads((run.parent / "config.json").read_text(encoding="utf-8"))
-            if (config["spec"], config["device"], config["revision"]) == (spec, hardware, revision):
-                return run.parent
-    return None
+def previous_attempt(root, name, spec, hardware):
+    eligible = []
+    for config_path in sorted((root / name).glob("*/config.json"), reverse=True):
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        same_protocol = (
+            config.get("training_protocol") == TRAINING_PROTOCOL
+            or ("training_protocol" not in config and config.get("revision") in LEGACY_REVISIONS)
+        )
+        if same_protocol and (config["spec"], config["device"]) == (spec, hardware):
+            eligible.append(config_path.parent)
+    for filename in ("result.json", "training.json"):
+        for run_dir in eligible:
+            if (run_dir / filename).is_file():
+                return run_dir
+    return next((run_dir for run_dir in eligible if saved_checkpoints(run_dir)), None)
 
 
 def main():
@@ -306,7 +382,7 @@ def main():
         ["git", "-C", str(PLAN_PATH.parent), "log", "-1", "--format=%H", "--",
          "train.py", "requirements.txt", "requirements-colab.txt"], text=True
     ).strip() or "local"
-    completed = {name: previous_attempt(root, name, spec, hardware, revision) for name, spec in experiments.items()}
+    completed = {name: previous_attempt(root, name, spec, hardware) for name, spec in experiments.items()}
     if not args.export_only:
         prepare_assets()
         for name in selected:
@@ -316,6 +392,7 @@ def main():
                 attempt = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid4().hex[:8]
                 run_dir = root / name / attempt
                 run_dir.mkdir(parents=True)
+            if not (run_dir / "training.json").is_file() and not (run_dir / "result.json").is_file():
                 print(f"Обучение {name} на {hardware}. Логи и чекпоинты: {run_dir}", flush=True)
                 train(run_dir, spec, args.device, hardware, revision)
                 gc.collect()

@@ -1,0 +1,105 @@
+{
+  "checkpoint": "model_1000.pt",
+  "elapsed_seconds": 3987.430388591827,
+  "final_iteration": 1000,
+  "final_mean_reward": 4533.517578125,
+  "resumed_from_iteration": 650,
+  "environment_steps": 164003840,
+  "successes": 0,
+  "episode_count": 10,
+  "success_rate": 0.0,
+  "mean_eval_reward": 106.71498158574104,
+  "mean_final_distance_m": 0.36795685440301895,
+  "episodes": [
+    {
+      "seed": 42,
+      "steps": 150,
+      "baseline_reward": 106.54556548595428,
+      "final_distance_m": 0.22826175391674042,
+      "reached_box": false,
+      "lifted_box": false,
+      "success": false
+    },
+    {
+      "seed": 43,
+      "steps": 150,
+      "baseline_reward": 105.72681480646133,
+      "final_distance_m": 0.38690856099128723,
+      "reached_box": false,
+      "lifted_box": false,
+      "success": false
+    },
+    {
+      "seed": 44,
+      "steps": 150,
+      "baseline_reward": 110.08081156015396,
+      "final_distance_m": 0.42474302649497986,
+      "reached_box": false,
+      "lifted_box": false,
+      "success": false
+    },
+    {
+      "seed": 45,
+      "steps": 150,
+      "baseline_reward": 109.12907952070236,
+      "final_distance_m": 0.37331724166870117,
+      "reached_box": false,
+      "lifted_box": false,
+      "success": false
+    },
+    {
+      "seed": 46,
+      "steps": 150,
+      "baseline_reward": 100.96374690532684,
+      "final_distance_m": 0.3968711793422699,
+      "reached_box": false,
+      "lifted_box": false,
+      "success": false
+    },
+    {
+      "seed": 47,
+      "steps": 150,
+      "baseline_reward": 107.50350004434586,
+      "final_distance_m": 0.29833781719207764,
+      "reached_box": false,
+      "lifted_box": false,
+      "success": false
+    },
+    {
+      "seed": 48,
+      "steps": 150,
+      "baseline_reward": 104.67565494775772,
+      "final_distance_m": 0.3632558584213257,
+      "reached_box": false,
+      "lifted_box": false,
+      "success": false
+    },
+    {
+      "seed": 49,
+      "steps": 150,
+      "baseline_reward": 108.65482050180435,
+      "final_distance_m": 0.43564459681510925,
+      "reached_box": false,
+      "lifted_box": false,
+      "success": false
+    },
+    {
+      "seed": 50,
+      "steps": 150,
+      "baseline_reward": 113.04447430372238,
+      "final_distance_m": 0.38867220282554626,
+      "reached_box": false,
+      "lifted_box": false,
+      "success": false
+    },
+    {
+      "seed": 51,
+      "steps": 150,
+      "baseline_reward": 100.82534778118134,
+      "final_distance_m": 0.3835563063621521,
+      "reached_box": false,
+      "lifted_box": false,
+      "success": false
+    }
+  ]
+}
